@@ -1,0 +1,51 @@
+#!/bin/sh
+# Install the herdr-remote relay as a systemd user service on an always-on
+# server. Run from the Mac:  ssh hs-ts 'sh -s' < scripts/herdr-relay-install
+#
+# The relay polls the local Herdr plus HERDR_REMOTES over SSH and serves the
+# phone dashboard. It listens on loopback only; `tailscale serve` publishes it
+# as https://<host>.<tailnet>.ts.net:8375 for tailnet devices, behind a token.
+set -eu
+
+version=v0.8.1
+remotes=ws-ts,ws2-ts
+src="$HOME/.local/share/herdr-remote"
+config_dir="$HOME/.config/herdr-remote"
+secrets="$config_dir/secrets.env"
+unit_dir="$HOME/.config/systemd/user"
+
+if [ ! -d "$src/.git" ]; then
+  git clone --quiet https://github.com/dcolinmorgan/herdr-remote "$src"
+fi
+git -C "$src" fetch --quiet --tags
+git -C "$src" -c advice.detachedHead=false checkout --quiet "$version"
+
+mkdir -p "$config_dir" "$unit_dir"
+if [ ! -s "$secrets" ]; then
+  (umask 077; printf 'HERDR_RELAY_TOKEN=%s\n' "$(openssl rand -hex 32)" > "$secrets")
+fi
+
+cat > "$unit_dir/herdr-relay.service" <<EOF
+[Unit]
+Description=herdr-remote relay ($version)
+After=network-online.target
+
+[Service]
+EnvironmentFile=$secrets
+Environment=HERDR_BIN=$HOME/.local/bin/herdr
+Environment=HERDR_REMOTES=$remotes
+# Remote hosts install herdr in ~/.local/bin, which a non-login SSH command lacks.
+Environment=HERDR_REMOTE_BIN=~/.local/bin/herdr
+Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=$HOME/.local/bin/uv run --script $src/relay/herdr_relay.py
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
+EOF
+
+systemctl --user daemon-reload
+systemctl --user enable --now herdr-relay.service
+systemctl --user restart herdr-relay.service
+tailscale serve --bg --https=8375 http://127.0.0.1:8375

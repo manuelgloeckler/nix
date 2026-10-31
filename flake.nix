@@ -67,6 +67,7 @@
         imagemagick.dev   # ships MagickWand.pc — needed for the magick LuaRock that image.nvim builds against
         pkg-config
         obsidian 
+        (callPackage ./pkgs/herdi.nix { })  # herdr-remote menu-bar app
         vscode 
         wget 
         fastfetch
@@ -178,6 +179,12 @@
       #    KeepAlive = true;
       #  };
       #};
+
+      # Herdi watches local Herdr agents plus the servers set in herdiRemotes.
+      launchd.user.agents.herdi.serviceConfig = {
+        ProgramArguments = [ "${pkgs.callPackage ./pkgs/herdi.nix { }}/Applications/Herdi.app/Contents/MacOS/Herdi" ];
+        RunAtLoad = true;
+      };
 
       # Homebrew declarative management
       homebrew = {
@@ -505,6 +512,12 @@
                 homeDirectory = lib.mkForce "/Users/manug";
                 stateVersion = "24.11";
               };
+
+              # Herdi polls these over SSH; the phone dashboard is the relay on hs-ts
+              # (scripts/herdr-relay-install).
+              home.activation.herdiRemotes = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
+                /usr/bin/defaults write com.dcolinmorgan.herdi herdi_remotes -array hs-ts ws-ts ws2-ts
+              '';
 
               home.activation.rectangleShortcuts = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 # Quit Rectangle so it reloads prefs
