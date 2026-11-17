@@ -1,14 +1,26 @@
 #!/usr/bin/env bash
 # Show images in a reusable Herdr pane, scaled to that pane's current size.
 # One image renders directly; several become one montage grid.
-# Usage: herdr-image-pane IMAGE...
+# Usage: herdr-image-pane [--zoom N[@X,Y]] [--max] IMAGE...
+#   --zoom 3          show the middle third of the image, filling the pane
+#   --zoom 4@0.8,0.2  1/4 of the image centred 80% across, 20% down
+#   --max             fill the whole tab with the image pane (Herdr zoom)
 set -euo pipefail
 
 die() { echo "herdr-image-pane: $*" >&2; exit 1; }
 
+zoom="" maximize=0
+while (( $# )); do
+  case "$1" in
+    --zoom) zoom="${2:-}"; shift 2 || die "--zoom needs a value" ;;
+    --max) maximize=1; shift ;;
+    *) break ;;
+  esac
+done
+
 [[ "${HERDR_ENV:-}" = 1 ]] || die "not inside Herdr (HERDR_ENV != 1)"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
-(( $# )) || die "usage: herdr-image-pane IMAGE..."
+(( $# )) || die "usage: herdr-image-pane [--zoom N[@X,Y]] [--max] IMAGE..."
 for img in "$@"; do [[ -f "$img" ]] || die "no such file: $img"; done
 
 pane_field() {
@@ -38,24 +50,47 @@ if [[ -z "$pane" ]]; then
   printf '%s' "$pane" >"$state_file"
 fi
 
+# Zoom before measuring, so the image is sized for the whole tab.
+(( maximize )) && herdr pane zoom --on "$pane" >/dev/null
 layout="$(herdr pane layout --pane "$pane")"
 width=$(($(pane_field "$pane" width <<<"$layout") - 1))
 height=$(($(pane_field "$pane" height <<<"$layout") - 1))
 (( width > 0 && height > 0 )) || die "pane $pane is too small"
 
+if command -v magick >/dev/null 2>&1; then
+  magick=(magick) montage=(magick montage)
+elif command -v convert >/dev/null 2>&1; then
+  magick=(convert) montage=(montage)
+else
+  magick=() montage=()
+fi
+
 target="$1"
 if (( $# > 1 )); then
+  (( ${#montage[@]} )) || die "ImageMagick is required to preview several images at once"
   columns=$(python3 -c 'import math, sys; print(min(4, math.ceil(math.sqrt(len(sys.argv) - 1))))' "$@")
   target="$state_dir/montage-$(date +%s)-$$.png"
-  if command -v magick >/dev/null 2>&1; then
-    magick montage -background none -tile "${columns}x" -geometry '480x360+6+6' "$@" "$target"
-  elif command -v montage >/dev/null 2>&1; then
-    montage -background none -tile "${columns}x" -geometry '480x360+6+6' "$@" "$target"
-  else
-    die "ImageMagick (magick/montage) is required to preview several images at once"
-  fi
-  ls -t "$state_dir"/montage-*.png 2>/dev/null | tail -n +6 | while read -r old; do rm -f "$old"; done
+  "${montage[@]}" -background none -tile "${columns}x" -geometry '480x360+6+6' "$@" "$target"
 fi
+
+if [[ -n "$zoom" ]]; then
+  (( ${#magick[@]} )) || die "ImageMagick is required for --zoom"
+  size=$("${magick[@]}" "$target[0]" -format '%w %h' info:)
+  # Crop box of 1/N per side around the centre, kept inside the image.
+  crop=$(python3 -c '
+import sys
+zoom, _, centre = sys.argv[1].partition("@")
+cx, cy = map(float, (centre or "0.5,0.5").split(","))
+w, h = map(int, sys.argv[2].split())
+cw, ch = max(1, round(w / float(zoom))), max(1, round(h / float(zoom)))
+x = min(max(0, round(cx * w - cw / 2)), w - cw)
+y = min(max(0, round(cy * h - ch / 2)), h - ch)
+print(f"{cw}x{ch}+{x}+{y}")' "$zoom" "$size") || die "bad --zoom value: $zoom (want N or N@X,Y)"
+  zoomed="$state_dir/zoom-$(date +%s)-$$.png"
+  "${magick[@]}" "$target[0]" -crop "$crop" +repage -resize 2000x2000 "$zoomed"
+  target="$zoomed"
+fi
+{ ls -t "$state_dir"/montage-*.png "$state_dir"/zoom-*.png 2>/dev/null || true; } | tail -n +6 | while read -r old; do rm -f "$old"; done
 
 if command -v chafa >/dev/null 2>&1; then
   render="chafa -f kitty -s ${width}x${height}"
@@ -69,4 +104,4 @@ fi
 
 printf -v target_q '%q' "$target"
 herdr pane run "$pane" "clear; $render $target_q" >/dev/null
-echo "preview: $pane ${width}x${height} ($# image(s))"
+echo "preview: $pane ${width}x${height} ($# image(s)${zoom:+, zoom $zoom})"

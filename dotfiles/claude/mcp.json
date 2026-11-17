@@ -19,6 +19,14 @@
     "uv-mcp": {
       "type": "stdio",
       "command": "uv-mcp"
+    },
+    "google-workspace": {
+      "type": "stdio",
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "exec \"$HOME/.local/bin/google-workspace-mcp\""
+      ]
     }
   }
 }

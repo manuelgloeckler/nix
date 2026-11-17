@@ -1,0 +1,18 @@
+#!/bin/sh
+# Google Docs, Slides and Drive for agents (taylorwilsdon/google_workspace_mcp).
+# The OAuth client lives in a private file, never in nix or the synced configs;
+# the Google token stays in this host's credentials folder.
+set -eu
+dir="$HOME/.config/google-workspace-mcp"
+if [ ! -r "$dir/client.env" ]; then
+  echo "google-workspace-mcp: missing $dir/client.env (GOOGLE_OAUTH_CLIENT_ID, GOOGLE_OAUTH_CLIENT_SECRET, USER_GOOGLE_EMAIL)" >&2
+  exit 1
+fi
+set -a
+. "$dir/client.env"
+set +a
+export WORKSPACE_MCP_CREDENTIALS_DIR="$dir/credentials"
+# Agents' MCP launchers may lack ~/.local/bin, where uv lives on the remotes.
+PATH="$HOME/.local/bin:$PATH"
+# Pinned release; core tier keeps the tool list (and every session's context) small.
+exec uvx workspace-mcp==2.3.0 --single-user --tools docs slides drive --tool-tier core

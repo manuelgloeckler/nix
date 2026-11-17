@@ -56,8 +56,9 @@ if $basic_mode; then
   done
 fi
 
-COPYFILE_DISABLE=1 tar "${tar_args[@]}" -C "$dotfiles_dir" -cf - tmux/tmux.conf nvim bin/herdr-image-pane \
-  opencode/skills/dagr-producer opencode/skills/image-preview opencode/commands/dagr-producer.md ssh/config pi/models.json pi/settings.json |
+COPYFILE_DISABLE=1 tar "${tar_args[@]}" -C "$dotfiles_dir" -cf - tmux/tmux.conf nvim bin \
+  opencode/skills opencode/commands ssh/config pi/models.json pi/settings.json \
+  herdr/config.toml |
   ssh -T -- "$host" '
     set -eu
     base="$HOME/.local/share"

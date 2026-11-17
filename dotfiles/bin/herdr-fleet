@@ -1,0 +1,57 @@
+#!/usr/bin/env python3
+"""List every Herdr agent on this machine and on each saved Herdr machine.
+
+One line per agent: machine, pane, harness[/name], status, folder, title, PR.
+Only machines saved with `herdr machine add` are queried; on a host without
+saved machines (the remotes) this shows just the local agents.
+"""
+import json
+import os
+import re
+import shutil
+import subprocess
+from concurrent.futures import ThreadPoolExecutor
+
+HERDR = shutil.which("herdr") or os.path.expanduser("~/.local/bin/herdr")
+
+
+def herdr_json(*args):
+    run = subprocess.run([HERDR, *args], capture_output=True, text=True, timeout=30)
+    if run.returncode != 0:
+        raise RuntimeError(run.stderr.strip().splitlines()[-1] if run.stderr.strip() else "failed")
+    return json.loads(run.stdout)
+
+
+def agents_on(machine):
+    prefix = ["--machine", machine] if machine else []
+    try:
+        return herdr_json(*prefix, "agent", "list")["result"]["agents"], None
+    except Exception as error:  # an offline machine must not hide the others
+        return [], str(error) or type(error).__name__
+
+
+def main():
+    try:
+        machines = [m["label"] for m in herdr_json("machine", "list", "--json") if m["enabled"]]
+    except Exception:
+        machines = []
+    labels = [None, *machines]
+    with ThreadPoolExecutor(len(labels)) as pool:
+        results = list(pool.map(agents_on, labels))
+
+    for label, (agents, error) in zip(labels, results):
+        name = label or "local"
+        if error:
+            print(f"{name}\tunreachable: {error}")
+        for agent in agents:
+            harness = agent["agent"] + (f"/{agent['name']}" if agent.get("name") else "")
+            folder = re.sub(r"^(/home|/Users)/[^/]+", "~", agent.get("cwd", ""))
+            title = agent.get("terminal_title_stripped", "")
+            pr = agent.get("tokens", {}).get("pr_badge", "")
+            print("\t".join([name, agent["pane_id"], harness, agent["agent_status"], folder, title, pr]).rstrip())
+    if not machines:
+        print("(no saved Herdr machines here; the Mac sees all of them)")
+
+
+if __name__ == "__main__":
+    main()

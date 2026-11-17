@@ -308,6 +308,9 @@
       home.file.".gitconfig".source = ./dotfiles/git/.gitconfig;
       home.file.".local/bin/ticat-view" = { source = ./scripts/ticat-view; executable = true; };
       home.file.".local/bin/herdr-image-pane" = { source = ./dotfiles/bin/herdr-image-pane; executable = true; };
+      home.file.".local/bin/sbi-skills" = { source = ./dotfiles/bin/sbi-skills; executable = true; };
+      home.file.".local/bin/herdr-fleet" = { source = ./dotfiles/bin/herdr-fleet; executable = true; };
+      home.file.".local/bin/google-workspace-mcp" = { source = ./dotfiles/bin/google-workspace-mcp; executable = true; };
       home.file.".local/bin/tmux-maybe-preview" = { source = ./scripts/tmux-maybe-preview; executable = true; };
       home.file.".local/bin/dotsync" = {
         text = ''
@@ -411,7 +414,10 @@
           mkdir -p "$dir"
           for skill in "$base"/*/; do
             name="$(basename "$skill")"
-            if [ ! -e "$dir/$name" ]; then
+            # Refresh stale copies too, so skill edits reach every harness.
+            if ! diff -rq "$skill" "$dir/$name" >/dev/null 2>&1; then
+              chmod -R u+w "$dir/$name" 2>/dev/null || true
+              rm -rf "$dir/$name"
               cp -R "$skill" "$dir/$name"
             fi
           done
@@ -419,8 +425,8 @@
       '';
 
       # Install herdr plugins: the nvim sidebar/file-picker (the nvim-side plugin
-      # only provides annotations), the herdr-bar command bar and the herdr-dagr run DAG. All are global
-      # to the user, so guard on them to skip reinstalls.
+      # only provides annotations), the herdr-bar command bar, the herdr-dagr run DAG and tsk
+      # (plain-text tasks). All are global to the user, so guard on them to skip reinstalls.
       home.activation.herdrPlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
         if command -v herdr >/dev/null 2>&1; then
           if ! herdr plugin list 2>/dev/null | grep -q 'herdr-nvim'; then
@@ -438,6 +444,11 @@
             herdr plugin install aemrebarut/herdr-dagr --yes 2>/dev/null || \
               echo "herdr plugin install failed; run: herdr plugin install aemrebarut/herdr-dagr"
           fi
+          if ! herdr plugin list 2>/dev/null | grep -q ' tsk '; then
+            echo "Installing tsk plugin..."
+            herdr plugin install chrisg32/tsk --yes 2>/dev/null || \
+              echo "herdr plugin install failed; run: herdr plugin install chrisg32/tsk"
+          fi
           # Put dagr on PATH so agents' dagr-producer skill can validate run files;
           # the plugin root changes on reinstall, so relink every switch.
           dagr_root="$(herdr plugin list --json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.result.plugins[] | select(.plugin_id == "herdr-dagr") | .plugin_root')"
@@ -450,14 +461,14 @@
 
       programs.zsh = {
         enable = true;
+        # Slurm's client tools are Linux-only; ask the controller on hs-ts.
+        shellAliases = {
+          sinfo = "ssh hs-ts sinfo";
+          squeue = "ssh hs-ts squeue";
+          scancel = "ssh hs-ts scancel";
+          sacct = "ssh hs-ts sacct";
+        };
         initContent = ''
-          # Sync CLI settings before simple interactive SSH connections.
-          ssh() {
-            if [[ $# -eq 1 && $1 != -* && -t 0 && -t 1 ]]; then
-              dotsync "$1" || print -u2 'dotsync failed; connecting anyway'
-            fi
-            command ssh "$@"
-          }
 
           # OpenAgents PATH
           export PATH="$HOME/.openagents/nodejs/node_modules/.bin:$PATH"
@@ -517,6 +528,8 @@
               # (scripts/herdr-relay-install).
               home.activation.herdiRemotes = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 /usr/bin/defaults write com.dcolinmorgan.herdi herdi_remotes -array hs-ts ws-ts ws2-ts
+                # GUI apps lack the nix PATH, so point Herdi at herdr directly.
+                /usr/bin/defaults write com.dcolinmorgan.herdi herdi_herdr_path -string /run/current-system/sw/bin/herdr
               '';
 
               home.activation.rectangleShortcuts = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
@@ -548,6 +561,9 @@
               home.file.".gitconfig".source = ./dotfiles/git/.gitconfig;
               home.file.".local/bin/ticat-view" = { source = ./scripts/ticat-view; executable = true; };
               home.file.".local/bin/herdr-image-pane" = { source = ./dotfiles/bin/herdr-image-pane; executable = true; };
+              home.file.".local/bin/sbi-skills" = { source = ./dotfiles/bin/sbi-skills; executable = true; };
+              home.file.".local/bin/herdr-fleet" = { source = ./dotfiles/bin/herdr-fleet; executable = true; };
+              home.file.".local/bin/google-workspace-mcp" = { source = ./dotfiles/bin/google-workspace-mcp; executable = true; };
               home.file.".local/bin/tmux-maybe-preview" = { source = ./scripts/tmux-maybe-preview; executable = true; };
               home.file.".local/bin/dotsync" = {
                 text = ''
@@ -663,7 +679,10 @@
                   mkdir -p "$dir"
                   for skill in "$base"/*/; do
                     name="$(basename "$skill")"
-                    if [ ! -e "$dir/$name" ]; then
+                    # Refresh stale copies too, so skill edits reach every harness.
+                    if ! diff -rq "$skill" "$dir/$name" >/dev/null 2>&1; then
+                      chmod -R u+w "$dir/$name" 2>/dev/null || true
+                      rm -rf "$dir/$name"
                       cp -R "$skill" "$dir/$name"
                     fi
                   done
@@ -671,8 +690,9 @@
               '';
 
               # Install herdr plugins: nvim sidebar/file-picker (the nvim-side
-              # lazy plugin only provides annotations), herdr-bar command bar and
-              # herdr-dagr run DAG. All are global to the user, so guard to skip reinstalls.
+              # lazy plugin only provides annotations), herdr-bar command bar,
+              # herdr-dagr run DAG and tsk (plain-text tasks). All are global to
+              # the user, so guard to skip reinstalls.
               home.activation.herdrPlugins = lib.hm.dag.entryAfter [ "writeBoundary" ] ''
                 if command -v herdr >/dev/null 2>&1; then
                   if ! herdr plugin list 2>/dev/null | grep -q 'herdr-nvim'; then
@@ -690,6 +710,11 @@
                     herdr plugin install aemrebarut/herdr-dagr --yes 2>/dev/null || \
                       echo "herdr plugin install failed; run: herdr plugin install aemrebarut/herdr-dagr"
                   fi
+                  if ! herdr plugin list 2>/dev/null | grep -q ' tsk '; then
+                    echo "Installing tsk plugin..."
+                    herdr plugin install chrisg32/tsk --yes 2>/dev/null || \
+                      echo "herdr plugin install failed; run: herdr plugin install chrisg32/tsk"
+                  fi
                   # Put dagr on PATH so agents' dagr-producer skill can validate run files;
                   # the plugin root changes on reinstall, so relink every switch.
                   dagr_root="$(herdr plugin list --json 2>/dev/null | ${pkgs.jq}/bin/jq -r '.result.plugins[] | select(.plugin_id == "herdr-dagr") | .plugin_root')"
@@ -702,14 +727,14 @@
 
               programs.zsh = {
                 enable = true;
+                # Slurm's client tools are Linux-only; ask the controller on hs-ts.
+                shellAliases = {
+                  sinfo = "ssh hs-ts sinfo";
+                  squeue = "ssh hs-ts squeue";
+                  scancel = "ssh hs-ts scancel";
+                  sacct = "ssh hs-ts sacct";
+                };
                 initContent = ''
-                  # Sync CLI settings before simple interactive SSH connections.
-                  ssh() {
-                    if [[ $# -eq 1 && $1 != -* && -t 0 && -t 1 ]]; then
-                      dotsync "$1" || print -u2 'dotsync failed; connecting anyway'
-                    fi
-                    command ssh "$@"
-                  }
 
                   # OpenAgents PATH
                   export PATH="$HOME/.openagents/nodejs/node_modules/.bin:$PATH"

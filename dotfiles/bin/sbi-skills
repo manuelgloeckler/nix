@@ -1,0 +1,78 @@
+#!/bin/sh
+# Link the sbi team's Claude skills (janfb/sbi-dev-skills) into every sbi
+# checkout and worktree on this machine, so they load only inside sbi.
+# The repo is private to the team, so it stays out of nix and dotsync: each
+# machine clones it with its own gh login.
+#   sbi-skills          update the clone, link into every sbi checkout found
+#   sbi-skills DIR...   link into these checkouts only (the git hook uses this)
+set -eu
+PATH="$HOME/.local/bin:$PATH"
+src="$HOME/src/sbi-dev-skills"
+self="$HOME/.local/bin/sbi-skills"
+
+# Copies, not links, so each can be marked explicit-only: Claude Code reads
+# .claude/skills, pi and Codex read .agents/skills, OpenCode reads both.
+link_skills() {
+  for skills_dir in "$1/.claude/skills" "$1/.agents/skills"; do
+    mkdir -p "$skills_dir"
+    for skill in "$src"/sbi/dot_claude/skills/*/; do
+      name=$(basename "$skill")
+      # draft-check is a Mod (hooks on every gh post), not a skill you call.
+      [ "$name" = draft-check ] && continue
+      rm -rf "${skills_dir:?}/$name"
+      cp -R "$skill" "$skills_dir/$name"
+      # Claude Code and pi: only on /name. Codex: only when named.
+      skill_md="$skills_dir/$name/SKILL.md"
+      if ! grep -q '^disable-model-invocation:' "$skill_md"; then
+        # Add the flag just before the frontmatter's closing ---.
+        awk '/^---$/ && ++dashes == 2 { print "disable-model-invocation: true" } { print }' \
+          "$skill_md" > "$skill_md.tmp" && mv "$skill_md.tmp" "$skill_md"
+      fi
+      mkdir -p "$skills_dir/$name/agents"
+      printf 'policy:\n  allow_implicit_invocation: false\n' > "$skills_dir/$name/agents/openai.yaml"
+    done
+  done
+  # OpenCode has no explicit-only flag: dotsync denies these skills there (out of
+  # its context), and these /name commands read the skill only when typed.
+  mkdir -p "$1/.opencode/commands"
+  for skill in "$1"/.agents/skills/*/; do
+    name=$(basename "$skill")
+    printf -- '---\ndescription: sbi team skill %s (explicit only)\n---\n\nRead `.agents/skills/%s/SKILL.md` (from the repository root) with the read tool and follow it.\n\n$ARGUMENTS\n' \
+      "$name" "$name" > "$1/.opencode/commands/$name.md"
+  done
+  # sbi's .gitignore covers .claude/ but not these.
+  exclude="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/info/exclude"
+  for ignored in .agents/ .opencode/; do
+    grep -qx "$ignored" "$exclude" 2>/dev/null || echo "$ignored" >> "$exclude"
+  done
+  # New worktrees (Herdr's included) run post-checkout; never replace a host's own hook.
+  hook="$(git -C "$1" rev-parse --path-format=absolute --git-common-dir)/hooks/post-checkout"
+  if [ ! -e "$hook" ]; then
+    printf '#!/bin/sh\n# sbi-skills: link the team skills into new worktrees.\n[ "$1" = 0000000000000000000000000000000000000000 ] && "%s" "$PWD" || true\n' "$self" > "$hook"
+    chmod +x "$hook"
+  fi
+}
+
+if [ $# -gt 0 ]; then
+  [ -d "$src" ] || exit 0
+  for dir in "$@"; do link_skills "$dir"; done
+  exit 0
+fi
+
+# HTTPS with gh's token: some lab networks block SSH to github.com.
+gh_git() { git -c credential.helper= -c 'credential.helper=!gh auth git-credential' "$@"; }
+if [ -d "$src/.git" ]; then
+  gh_git -C "$src" pull -q --ff-only || echo "sbi-skills: could not update $src" >&2
+else
+  gh_git clone -q https://github.com/janfb/sbi-dev-skills "$src" || { echo "sbi-skills: clone failed (gh login?)" >&2; exit 1; }
+fi
+
+# Checkouts and worktrees are found by their origin, whatever their folder name.
+find "$HOME" -maxdepth 5 -name .git -not -path '*/.cache/*' -not -path '*/site-packages/*' 2>/dev/null |
+  while read -r git_dir; do
+    dir=$(dirname "$git_dir")
+    case "$(git -C "$dir" remote get-url origin 2>/dev/null)" in
+      *github.com[:/]sbi-dev/sbi|*github.com[:/]sbi-dev/sbi.git)
+        link_skills "$dir" && echo "sbi-skills: $dir" ;;
+    esac
+  done

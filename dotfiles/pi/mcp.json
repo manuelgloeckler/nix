@@ -25,6 +25,13 @@
       "env": {
         "AGENTHOME_HUB": "https://cockpit.tail30e3e7.ts.net:8443"
       }
+    },
+    "google-workspace": {
+      "command": "/bin/sh",
+      "args": [
+        "-c",
+        "exec \"$HOME/.local/bin/google-workspace-mcp\""
+      ]
     }
   }
 }

@@ -16,7 +16,15 @@
   "permission": {
     "*": "allow",
     "external_directory": "allow",
-    "doom_loop": "allow"
+    "doom_loop": "allow",
+    "skill": {
+      "*": "allow",
+      "fleet": "deny",
+      "lint": "deny",
+      "run-benchmarks": "deny",
+      "review-gsoc-proposal": "deny",
+      "sbi-*": "deny"
+    }
   },
   "provider": {
     "mlcloud": {
@@ -67,6 +75,14 @@
     "grep": {
       "type": "remote",
       "url": "https://mcp.grep.app"
+    },
+    "google-workspace": {
+      "type": "local",
+      "command": [
+        "/bin/sh",
+        "-c",
+        "exec \"$HOME/.local/bin/google-workspace-mcp\""
+      ]
     },
     "uv-mcp": {
       "type": "local",

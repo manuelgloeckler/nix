@@ -7,17 +7,23 @@
 # as https://<host>.<tailnet>.ts.net:8375 for tailnet devices, behind a token.
 set -eu
 
-version=v0.8.1
-remotes=ws-ts,ws2-ts
+# Our fork (branch manug): security fixes on top of v0.8.1, plus starting agents
+# from the web app. Pin a commit so a reinstall is reproducible.
+repo=https://github.com/manuelgloeckler/herdr-remote
+version=ee04e6a200dcaf59508ed0daf33d2daf464e9e0e
+remotes=ws-ts,ws2-ts,lab-216-ts,lab-225-ts,lab-230-ts
+# How the web app names this server (the relay itself only knows it as "local").
+local_label=hs-ts
 src="$HOME/.local/share/herdr-remote"
 config_dir="$HOME/.config/herdr-remote"
 secrets="$config_dir/secrets.env"
 unit_dir="$HOME/.config/systemd/user"
 
 if [ ! -d "$src/.git" ]; then
-  git clone --quiet https://github.com/dcolinmorgan/herdr-remote "$src"
+  git clone --quiet "$repo" "$src"
 fi
-git -C "$src" fetch --quiet --tags
+git -C "$src" remote set-url origin "$repo"
+git -C "$src" fetch --quiet origin
 git -C "$src" -c advice.detachedHead=false checkout --quiet "$version"
 
 mkdir -p "$config_dir" "$unit_dir"
@@ -27,13 +33,14 @@ fi
 
 cat > "$unit_dir/herdr-relay.service" <<EOF
 [Unit]
-Description=herdr-remote relay ($version)
+Description=herdr-remote relay (fork @ $version)
 After=network-online.target
 
 [Service]
 EnvironmentFile=$secrets
 Environment=HERDR_BIN=$HOME/.local/bin/herdr
 Environment=HERDR_REMOTES=$remotes
+Environment=HERDR_LOCAL_LABEL=$local_label
 # Remote hosts install herdr in ~/.local/bin, which a non-login SSH command lacks.
 Environment=HERDR_REMOTE_BIN=~/.local/bin/herdr
 Environment=PATH=$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin

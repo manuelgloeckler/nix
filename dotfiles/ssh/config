@@ -64,10 +64,14 @@ Host ws
 # Probes keep *-ts links from going silent: without them an idle tailnet
 # connection stalls until Herdr's health check times out ("connection was
 # lost" every ~15-45 min, then a slow reconnect).
-Host *-ts
+Host *-ts lab-*
     StrictHostKeyChecking accept-new
     ServerAliveInterval 30
     ServerAliveCountMax 3
+
+# Lab workstations use the same tailnet owner, but a different local user.
+Host lab-*
+    User manuel
 
 Host ws-ts
     HostName fedora.tail30e3e7.ts.net
@@ -99,4 +103,28 @@ Host muse-ts
 Host hs-ts
     HostName 100.78.139.70
     User manug
+    ForwardAgent yes
+
+Host lab-216-ts
+    HostName lab-216.tail30e3e7.ts.net
+    User manuel
+    SetEnv TERM=ansi
+    ForwardAgent yes
+
+Host lab-225-ts
+    HostName lab-225.tail30e3e7.ts.net
+    User manuel
+    SetEnv TERM=ansi
+    ForwardAgent yes
+
+Host lab-230-ts
+    HostName lab-230.tail30e3e7.ts.net
+    User manuel
+    SetEnv TERM=ansi
+    ForwardAgent yes
+
+Host lab-189-ts
+    HostName lab-189.tail30e3e7.ts.net
+    User manuel
+    SetEnv TERM=ansi
     ForwardAgent yes
