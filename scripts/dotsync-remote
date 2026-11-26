@@ -245,8 +245,15 @@ if [ -x "$herdr_bin" ]; then
 
   # herdr-github: PR popup; borrows this host's gh login.
   install_herdr_plugin herdr-github mrolafsson/herdr-github v0.11.0
-  bind_herdr_action prefix+alt+g herdr-github.open "GitHub: pull requests"
-  bind_herdr_action prefix+alt+p herdr-github.pr "GitHub: this agent's pull request"
+  # Moved off Alt to prefix+i / prefix+shift+i (prefix+m is hs-ts's project
+  # board): drop older GitHub bindings first.
+  if grep -qE 'key = "prefix\+(alt\+g|m)"' "$herdr_config" 2>/dev/null &&
+     ! grep -q 'key = "prefix+i"' "$herdr_config"; then
+    "$managed/bin/herdr-drop-keys" "$herdr_config" herdr-github.
+    config_changed=true
+  fi
+  bind_herdr_action prefix+i herdr-github.open "GitHub: pull requests"
+  bind_herdr_action prefix+shift+i herdr-github.pr "GitHub: this agent's pull request"
 
   # Retired plugins (recap, reviewr): remove them and their keys where an
   # earlier sync installed them.

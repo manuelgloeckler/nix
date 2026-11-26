@@ -26,4 +26,6 @@ Tell the user how to comment, then wait for them:
 
 When the user says they are done, read `.code-review.md` and apply it exactly as the `comments` skill describes (it deletes the file afterwards).
 
+For changes (uncommitted work, a branch against main), use the `show-diff` skill (`herdr-show-code --diff`).
+
 Requirements: the herdr-nvim plugin and `nvim`; hosts synced with `dotsync` link the helper to `~/.local/bin/herdr-show-code`.

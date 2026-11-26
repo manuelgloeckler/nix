@@ -65,6 +65,34 @@ keybind = super+l=next_tab
 # herdr-bar command bar: Cmd+K is never delivered to terminal apps, so send the
 # CSI-u form of ctrl+alt+k (replaces Ghostty's default Cmd+K clear-scrollback).
 keybind = cmd+k=text:\x1b[107;7u
+
+# Herdr navigation without the prefix, the same way: Cmd+1..9 tab, Cmd+[ / Cmd+]
+# previous/next agent, Cmd+; last pane, Cmd+G Go To, Cmd+Enter zoom
+# (sent as ctrl+alt+<key>; replaces Ghostty's own Cmd+1..9 tab switching).
+keybind = cmd+1=text:\x1b[49;7u
+keybind = cmd+2=text:\x1b[50;7u
+keybind = cmd+3=text:\x1b[51;7u
+keybind = cmd+4=text:\x1b[52;7u
+keybind = cmd+5=text:\x1b[53;7u
+keybind = cmd+6=text:\x1b[54;7u
+keybind = cmd+7=text:\x1b[55;7u
+keybind = cmd+8=text:\x1b[56;7u
+keybind = cmd+9=text:\x1b[57;7u
+# Ghostty also binds the physical digit keys (super+digit_N); override those too.
+keybind = cmd+digit_1=text:\x1b[49;7u
+keybind = cmd+digit_2=text:\x1b[50;7u
+keybind = cmd+digit_3=text:\x1b[51;7u
+keybind = cmd+digit_4=text:\x1b[52;7u
+keybind = cmd+digit_5=text:\x1b[53;7u
+keybind = cmd+digit_6=text:\x1b[54;7u
+keybind = cmd+digit_7=text:\x1b[55;7u
+keybind = cmd+digit_8=text:\x1b[56;7u
+keybind = cmd+digit_9=text:\x1b[57;7u
+keybind = cmd+[=text:\x1b[91;7u
+keybind = cmd+]=text:\x1b[93;7u
+keybind = cmd+;=text:\x1b[59;7u
+keybind = cmd+g=text:\x1b[103;7u
+keybind = cmd+enter=text:\x1b[13;7u
 # Close current split/tab/window (context-aware)
 keybind = ctrl+w=close_surface
 keybind = ctrl+a>t=close_tab

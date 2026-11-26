@@ -3,22 +3,104 @@
 # its line; a range is selected, ready for a <leader>ra review comment. Several
 # locations also fill the quickfix list, so ]q / [q step through them.
 # Usage: herdr-show-code PATH[:LINE[-END]]...
+#        herdr-show-code --diff [REV] [-- PATH...]   changed hunks (default: uncommitted, untracked included)
+#        herdr-show-code --side-by-side [REV]        diffview.nvim, old | new
+#        herdr-show-code --pr [NUMBER|URL]          GitHub review of a PR in octo.nvim (no checkout)
+#        herdr-show-code --pr-comments [NUMBER]     unresolved review threads at their local lines
 set -euo pipefail
 
 die() { echo "herdr-show-code: $*" >&2; exit 1; }
 
 [[ "${HERDR_ENV:-}" = 1 ]] || die "not inside Herdr (HERDR_ENV != 1)"
-(( $# )) || die "usage: herdr-show-code PATH[:LINE[-END]]..."
+(( $# )) || die "usage: herdr-show-code PATH[:LINE[-END]]... | --diff [REV] [-- PATH...] | --side-by-side [REV]"
 command -v nvim >/dev/null 2>&1 || die "nvim is required"
 
-plugin_root=$(herdr plugin list --json | python3 -c '
-import json, sys
-plugins = json.load(sys.stdin)["result"]["plugins"]
-print(next(p["plugin_root"] for p in plugins if p["plugin_id"] == "chmarax.herdr-nvim"))') ||
-  die "the herdr-nvim plugin is not installed"
+mode=code rev=""
+case "$1" in
+  --diff|--side-by-side)
+    mode="${1#--}"
+    shift
+    if (( $# )) && [[ "$1" != -- ]]; then rev="$1"; shift; fi
+    [[ "${1:-}" = -- ]] && shift
+    git rev-parse --show-toplevel >/dev/null 2>&1 || die "not inside a git repository"
+    ;;
+  --pr|--pr-comments)
+    mode="${1#--}"
+    pr="${2:-}"
+    command -v gh >/dev/null 2>&1 || die "gh is required"
+    ;;
+esac
 
-# One "path<TAB>start<TAB>end" line per location, with absolute paths.
-locations=$(python3 -c '
+# One "path<TAB>start<TAB>end<TAB>text" line per location, with absolute paths.
+if [[ "$mode" = diff ]]; then
+  locations=$(python3 - "$rev" "$@" <<'PY'
+import os, re, subprocess, sys
+
+rev, paths = sys.argv[1] or "HEAD", sys.argv[2:]
+root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+diff = subprocess.run(["git", "-C", root, "diff", "-U0", "--no-color", "--no-ext-diff", rev, "--", *paths],
+                      capture_output=True, text=True, check=True).stdout
+path = None
+for line in diff.splitlines():
+    if line.startswith("+++ "):
+        path = None if line == "+++ /dev/null" else line[6:]
+    elif line.startswith("@@") and path:
+        old_count, start, count = re.match(r"@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", line).groups()
+        start, count = int(start), int(count or 1)
+        if count == 0:  # only deletions: point at the line after them
+            text = f"deleted {old_count or 1} line(s)"
+            start, end = max(start, 1), max(start, 1)
+        else:
+            end = start + count - 1
+            text = f"changed lines {start}-{end}"
+        print(f"{root}/{path}\t{start}\t{end}\t{text}")
+# Uncommitted work includes new files git does not track yet.
+if not sys.argv[1]:
+    untracked = subprocess.run(["git", "-C", root, "ls-files", "--others", "--exclude-standard", "--", *paths],
+                               capture_output=True, text=True, check=True).stdout
+    for name in untracked.splitlines():
+        full = f"{root}/{name}"
+        if not os.path.isfile(full):  # e.g. nix's `result` link to a directory
+            continue
+        lines = sum(1 for _ in open(full, errors="replace")) or 1
+        print(f"{full}\t1\t{lines}\tnew file")
+PY
+  ) || die "git diff failed"
+  [[ -n "$locations" ]] || { echo "no changes to show"; exit 0; }
+elif [[ "$mode" = pr-comments ]]; then
+  git rev-parse --show-toplevel >/dev/null 2>&1 || die "not inside a git repository"
+  # Without a number, gh picks the PR of the current branch.
+  pr_json=$(gh pr view ${pr:+"$pr"} --json number,url,headRefName) || die "no pull request found${pr:+ for $pr}"
+  locations=$(python3 - "$pr_json" <<'PY'
+import json, re, subprocess, sys
+
+pr = json.loads(sys.argv[1])
+owner, repo = pr["url"].split("/")[3:5]
+query = """query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) { pullRequest(number: $number) {
+    reviewThreads(first: 100) { nodes { isResolved isOutdated path line originalLine
+      comments(first: 1) { nodes { author { login } body } } } } } } }"""
+result = subprocess.run(["gh", "api", "graphql", "-f", f"query={query}", "-F", f"owner={owner}",
+                         "-F", f"repo={repo}", "-F", f"number={pr['number']}"],
+                        capture_output=True, text=True, check=True)
+root = subprocess.run(["git", "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=True).stdout.strip()
+threads = json.loads(result.stdout)["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+for thread in threads:
+    if thread["isResolved"] or not thread["comments"]["nodes"]:
+        continue
+    comment = thread["comments"]["nodes"][0]
+    line = thread["line"] or thread["originalLine"] or 1
+    # Bots wrap their text in HTML comments, tags and badges.
+    body = re.sub(r"<!--.*?-->|<[^>]+>|!\[[^\]]*\]\([^)]*\)", " ", comment["body"], flags=re.S)
+    body = " ".join(body.split())[:200]
+    outdated = " (outdated)" if thread["isOutdated"] else ""
+    print(f"{root}/{thread['path']}\t{line}\t{line}\t@{(comment['author'] or {}).get('login', '?')}{outdated}: {body}")
+PY
+  ) || die "could not read the review threads"
+  [[ -n "$locations" ]] || { echo "no unresolved review threads on that pull request"; exit 0; }
+elif [[ "$mode" = code ]]; then
+  (( $# )) || die "no locations given"
+  locations=$(python3 -c '
 import os, re, sys
 for arg in sys.argv[1:]:
     path, start, end = re.fullmatch(r"(.+?)(?::(\d+)(?:-(\d+))?)?", arg).groups()
@@ -26,33 +108,63 @@ for arg in sys.argv[1:]:
     if not os.path.isfile(path):
         sys.exit(f"herdr-show-code: no such file: {path}")
     start = start or "1"
-    print(f"{path}\t{start}\t{end or start}")' "$@")
+    print(f"{path}\t{start}\t{end or start}\tlines {start}-{end or start}")' "$@")
+fi
 
-IFS=$'\t' read -r first_path first_start first_end <<<"${locations%%$'\n'*}"
+plugin_root=$(herdr plugin list --json | python3 -c '
+import json, sys
+plugins = json.load(sys.stdin)["result"]["plugins"]
+print(next(p["plugin_root"] for p in plugins if p["plugin_id"] == "chmarax.herdr-nvim"))') ||
+  die "the herdr-nvim plugin is not installed"
 
-# herdr-nvim opens (or reuses) this tab's sidebar and jumps there. Its
-# "could not focus" complaint is harmless: the sidebar is not an agent pane.
-HERDR_PLUGIN_CLICKED_URL="$first_path:$first_start" "$plugin_root/bin/herdr-nvim" open-link >/dev/null 2>&1 || true
+# herdr-nvim opens (or reuses) this tab's sidebar. Its "could not focus"
+# complaint is harmless: the sidebar is not an agent pane.
+first_target="$PWD"
+[[ "$mode" = side-by-side || "$mode" = pr ]] || first_target="$(cut -f1,2 <<<"${locations%%$'\n'*}" | tr '\t' ':')"
+HERDR_PLUGIN_CLICKED_URL="$first_target" "$plugin_root/bin/herdr-nvim" open-link >/dev/null 2>&1 || true
 
 # The sidebar's nvim listens on a per-tab socket (herdr-nvim's socket_dir).
 socket_dir="${HERDR_NVIM_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/herdr-nvim}}"
 socket="${socket_dir:-${TMPDIR:-/tmp}/herdr-nvim}/${HERDR_TAB_ID//:/_}.sock"
 [[ -S "$socket" ]] || die "no herdr-nvim sidebar socket at $socket"
+remote_expr() { nvim --server "$socket" --remote-expr "$1" >/dev/null 2>&1; }
 
-if (( $# > 1 )); then
+if [[ "$mode" = side-by-side ]]; then
+  remote_expr "execute('DiffviewOpen ${rev}')"
+  echo "showing the diff${rev:+ against $rev} side by side (diffview) in the nvim sidebar; <leader>gD closes it"
+  exit 0
+fi
+
+if [[ "$mode" = pr ]]; then
+  # A URL works whatever folder the sidebar's nvim is in; gh resolves it here.
+  pr_url=$(gh pr view ${pr:+"$pr"} --json url --jq .url) || die "no pull request found${pr:+ for $pr}"
+  remote_expr "execute('Octo $pr_url')"
+  # Octo loads the PR asynchronously; review mode needs its buffer.
+  for _ in $(seq 30); do
+    [[ "$(nvim --server "$socket" --remote-expr '&filetype' 2>/dev/null)" = octo ]] && break
+    sleep 1
+  done
+  nvim --server "$socket" --remote-send '<C-\><C-N>:Octo review<CR>' >/dev/null 2>&1
+  echo "showing $pr_url in octo review mode in the nvim sidebar; comments become a pending GitHub review the user submits"
+  exit 0
+fi
+
+count=$(wc -l <<<"$locations" | tr -d ' ')
+if (( count > 1 )); then
   # setqflist, not :cgetfile: the buffer's errorformat (e.g. shellcheck's) would drop the lines.
   entries=$(python3 -c '
 import json, sys
 print(json.dumps([
-    {"filename": path, "lnum": int(start), "end_lnum": int(end), "text": f"lines {start}-{end}"}
-    for path, start, end in (line.split("\t") for line in sys.stdin.read().splitlines())
+    {"filename": path, "lnum": int(start), "end_lnum": int(end), "text": text}
+    for path, start, end, text in (line.split("\t") for line in sys.stdin.read().splitlines())
 ]))' <<<"$locations")
-  nvim --server "$socket" --remote-expr "setqflist($entries)" >/dev/null
+  remote_expr "setqflist($entries)"
 fi
 
+IFS=$'\t' read -r first_path first_start first_end _ <<<"${locations%%$'\n'*}"
 # zv opens folds there: in a closed fold the cursor would sit on the fold's first line.
 keys="<C-\\><C-N>:call cursor($first_start, 1)<CR>:normal! zvzz<CR>"
 (( first_end > first_start )) && keys+="V${first_end}Gzv"
-nvim --server "$socket" --remote-send "$keys" >/dev/null
+nvim --server "$socket" --remote-send "$keys" >/dev/null 2>&1
 
-echo "showing $first_path:$first_start-$first_end in the nvim sidebar ($# location(s)); the user adds comments with <leader>ra"
+echo "showing $first_path:$first_start-$first_end in the nvim sidebar ($count location(s)$( ((count > 1)) && echo ', ]q / [q step through them')); the user comments with <leader>ra"
