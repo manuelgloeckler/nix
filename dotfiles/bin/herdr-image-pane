@@ -1,15 +1,113 @@
 #!/usr/bin/env bash
-# Show images in a reusable Herdr pane, scaled to that pane's current size.
-# One image renders directly; several become one montage grid.
+# Show images in a reusable Herdr pane through a small interactive viewer:
+# + / - zoom, arrows or hjkl pan, 0 reset, n / p next or previous image,
+# q quit (back to the pane's shell). Several images open on a montage grid,
+# and n / p then step through the grid and each image.
 # Usage: herdr-image-pane [--zoom N[@X,Y]] [--max] IMAGE...
-#   --zoom 3          show the middle third of the image, filling the pane
-#   --zoom 4@0.8,0.2  1/4 of the image centred 80% across, 20% down
+#   --zoom 3          start on the middle third of the image
+#   --zoom 4@0.8,0.2  start on 1/4 of the image centred 80% across, 20% down
 #   --max             fill the whole tab with the image pane (Herdr zoom)
 set -euo pipefail
 
 die() { echo "herdr-image-pane: $*" >&2; exit 1; }
 
-zoom="" maximize=0
+state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herdr-image-pane"
+mkdir -p "$state_dir"
+
+if command -v magick >/dev/null 2>&1; then
+  magick=(magick) montage=(magick montage)
+elif command -v convert >/dev/null 2>&1; then
+  magick=(convert) montage=(montage)
+else
+  magick=() montage=()
+fi
+
+# Prints the crop box for ZOOM@X,Y on a "W H" image, plus the centre moved
+# back inside the image, so panning past an edge stops there.
+crop_box() {
+  python3 -c '
+import sys
+zoom, _, centre = sys.argv[1].partition("@")
+zoom = max(1.0, float(zoom))
+cx, cy = map(float, (centre or "0.5,0.5").split(","))
+w, h = map(int, sys.argv[2].split())
+cw, ch = max(1, round(w / zoom)), max(1, round(h / zoom))
+x = min(max(0, round(cx * w - cw / 2)), w - cw)
+y = min(max(0, round(cy * h - ch / 2)), h - ch)
+print(f"{cw}x{ch}+{x}+{y}", (x + cw / 2) / w, (y + ch / 2) / h)' "$1" "$2"
+}
+
+# The viewer runs inside the image pane. Agents never type into it: they
+# rewrite the view file (zoom, centre, then the images) and it redraws within a second.
+view() {
+  local view_file="$1" loaded="" shown="" image="" zoom=1 cx=0.5 cy=0.5 size="1 1"
+  local key rest state cols lines geom frame="$state_dir/frame-$$.png" nonce index=0 label
+  local -a images
+  echo $$ >"$view_file.pid"
+  trap 'rm -f "$view_file.pid" "$frame"; printf "\e[?25h"; clear' EXIT
+  # Newer chafa probes the terminal on every draw and swallows the keys typed
+  # meanwhile; 1.8 (Ubuntu 22.04) has no probe and no such option.
+  local -a chafa_options=()
+  [[ "$(chafa --help)" = *--probe* ]] && chafa_options=(--probe off)
+  printf '\e[?25l'
+  while :; do
+    if [[ "$(<"$view_file")" != "$loaded" ]]; then
+      loaded="$(<"$view_file")"
+      { read -r zoom; read -r cx; read -r cy; read -r nonce; mapfile -t images; } <<<"$loaded"
+      index=0 image=""
+    fi
+    if [[ "$image" != "${images[index]}" ]]; then
+      image="${images[index]}"
+      (( ${#magick[@]} )) && size=$("${magick[@]}" "$image[0]" -format '%w %h' info:)
+      shown=""
+    fi
+    cols=$(tput cols) lines=$(tput lines)
+    state="$zoom $cx $cy $cols $lines"
+    if [[ "$state" != "$shown" ]]; then
+      if (( ${#magick[@]} )); then
+        read -r geom cx cy < <(crop_box "$zoom@$cx,$cy" "$size")
+        # Enlarged so chafa fills the pane even with a small crop.
+        "${magick[@]}" "$image[0]" -crop "$geom" +repage -resize 2000x2000 "$frame"
+      else
+        cp "$image" "$frame"
+      fi
+      clear
+      chafa -f kitty "${chafa_options[@]}" -s "${cols}x$((lines - 1))" "$frame" </dev/null
+      label="${image##*/}"
+      [[ "$label" = montage-* ]] && label="all"
+      (( ${#images[@]} > 1 )) && label="$((index + 1))/${#images[@]} $label  n/p next/prev"
+      printf '\e[%d;1H\e[2m%s  %.1fx @%.2f,%.2f  +/- zoom  arrows/hjkl pan  0 reset  q quit\e[0m' "$lines" "$label" "$zoom" "$cx" "$cy"
+      shown="$zoom $cx $cy $cols $lines"
+    fi
+    key=""
+    read -rsn1 -t 1 key || true
+    if [[ "$key" = $'\e' ]]; then
+      rest=""
+      read -rsn2 -t 0.01 rest || true
+      case "$rest" in '[A') key=k ;; '[B') key=j ;; '[C') key=l ;; '[D') key=h ;; esac
+    fi
+    # Each pan step moves a quarter of what is on screen.
+    case "$key" in
+      +|=) zoom=$(awk -v z="$zoom" 'BEGIN { print z * 1.5 }') ;;
+      -) zoom=$(awk -v z="$zoom" 'BEGIN { z /= 1.5; print (z < 1 ? 1 : z) }') ;;
+      h) cx=$(awk -v c="$cx" -v z="$zoom" 'BEGIN { print c - 0.25 / z }') ;;
+      l) cx=$(awk -v c="$cx" -v z="$zoom" 'BEGIN { print c + 0.25 / z }') ;;
+      k) cy=$(awk -v c="$cy" -v z="$zoom" 'BEGIN { print c - 0.25 / z }') ;;
+      j) cy=$(awk -v c="$cy" -v z="$zoom" 'BEGIN { print c + 0.25 / z }') ;;
+      0) zoom=1 cx=0.5 cy=0.5 ;;
+      n|']') index=$(( (index + 1) % ${#images[@]} )) ;;
+      p|'[') index=$(( (index + ${#images[@]} - 1) % ${#images[@]} )) ;;
+      q) exit 0 ;;
+    esac
+  done
+}
+
+if [[ "${1:-}" = --view ]]; then
+  view "$2"
+  exit 0
+fi
+
+zoom="1" maximize=0
 while (( $# )); do
   case "$1" in
     --zoom) zoom="${2:-}"; shift 2 || die "--zoom needs a value" ;;
@@ -20,8 +118,11 @@ done
 
 [[ "${HERDR_ENV:-}" = 1 ]] || die "not inside Herdr (HERDR_ENV != 1)"
 command -v python3 >/dev/null 2>&1 || die "python3 is required"
+command -v chafa >/dev/null 2>&1 || die "chafa is required"
 (( $# )) || die "usage: herdr-image-pane [--zoom N[@X,Y]] [--max] IMAGE..."
 for img in "$@"; do [[ -f "$img" ]] || die "no such file: $img"; done
+crop_box "$zoom" "1 1" >/dev/null 2>&1 || die "bad --zoom value: $zoom (want N or N@X,Y)"
+[[ "$zoom" = 1 ]] || (( ${#magick[@]} )) || die "ImageMagick is required for --zoom"
 
 pane_field() {
   python3 -c '
@@ -31,9 +132,8 @@ pane = next(p for p in panes if p["pane_id"] == sys.argv[1])
 print(pane["rect"][sys.argv[2]])' "$1" "$2"
 }
 
-state_dir="${XDG_CACHE_HOME:-$HOME/.cache}/herdr-image-pane"
-mkdir -p "$state_dir"
 state_file="$state_dir/${HERDR_TAB_ID:-$HERDR_PANE_ID}"
+view_file="$state_file.view"
 
 pane=""
 [[ -f "$state_file" ]] && pane="$(<"$state_file")"
@@ -48,60 +148,33 @@ if [[ -z "$pane" ]]; then
     python3 -c 'import json, sys; print(json.load(sys.stdin)["result"]["pane"]["pane_id"])')
   herdr pane rename "$pane" images >/dev/null 2>&1 || true
   printf '%s' "$pane" >"$state_file"
+  rm -f "$view_file.pid"
 fi
-
-# Zoom before measuring, so the image is sized for the whole tab.
 (( maximize )) && herdr pane zoom --on "$pane" >/dev/null
-layout="$(herdr pane layout --pane "$pane")"
-width=$(($(pane_field "$pane" width <<<"$layout") - 1))
-height=$(($(pane_field "$pane" height <<<"$layout") - 1))
-(( width > 0 && height > 0 )) || die "pane $pane is too small"
 
-if command -v magick >/dev/null 2>&1; then
-  magick=(magick) montage=(magick montage)
-elif command -v convert >/dev/null 2>&1; then
-  magick=(convert) montage=(montage)
-else
-  magick=() montage=()
-fi
-
-target="$1"
+images=()
+for img in "$@"; do
+  [[ "$img" = /* ]] && images+=("$img") || images+=("$PWD/$img")
+done
 if (( $# > 1 )); then
   (( ${#montage[@]} )) || die "ImageMagick is required to preview several images at once"
   columns=$(python3 -c 'import math, sys; print(min(4, math.ceil(math.sqrt(len(sys.argv) - 1))))' "$@")
   target="$state_dir/montage-$(date +%s)-$$.png"
   "${montage[@]}" -background none -tile "${columns}x" -geometry '480x360+6+6' "$@" "$target"
+  images=("$target" "${images[@]}")
+  { ls -t "$state_dir"/montage-*.png 2>/dev/null || true; } | tail -n +6 | while read -r old; do rm -f "$old"; done
 fi
 
-if [[ -n "$zoom" ]]; then
-  (( ${#magick[@]} )) || die "ImageMagick is required for --zoom"
-  size=$("${magick[@]}" "$target[0]" -format '%w %h' info:)
-  # Crop box of 1/N per side around the centre, kept inside the image.
-  crop=$(python3 -c '
-import sys
-zoom, _, centre = sys.argv[1].partition("@")
-cx, cy = map(float, (centre or "0.5,0.5").split(","))
-w, h = map(int, sys.argv[2].split())
-cw, ch = max(1, round(w / float(zoom))), max(1, round(h / float(zoom)))
-x = min(max(0, round(cx * w - cw / 2)), w - cw)
-y = min(max(0, round(cy * h - ch / 2)), h - ch)
-print(f"{cw}x{ch}+{x}+{y}")' "$zoom" "$size") || die "bad --zoom value: $zoom (want N or N@X,Y)"
-  zoomed="$state_dir/zoom-$(date +%s)-$$.png"
-  "${magick[@]}" "$target[0]" -crop "$crop" +repage -resize 2000x2000 "$zoomed"
-  target="$zoomed"
-fi
-{ ls -t "$state_dir"/montage-*.png "$state_dir"/zoom-*.png 2>/dev/null || true; } | tail -n +6 | while read -r old; do rm -f "$old"; done
+# The nonce makes every call a change, so a re-rendered plot redraws too.
+centre="${zoom#*@}"
+[[ "$zoom" = *@* ]] || centre="0.5,0.5"
+printf '%s\n' "${zoom%%@*}" "${centre%,*}" "${centre#*,}" "$$-$(date +%s)" "${images[@]}" >"$view_file"
 
-if command -v chafa >/dev/null 2>&1; then
-  render="chafa -f kitty -s ${width}x${height}"
-elif command -v kitten >/dev/null 2>&1; then
-  # kitten cannot size itself here: Herdr does not answer the terminal's
-  # pixel-size query (CSI 16 t), so --place/--fit would fail.
-  render="kitten icat --transfer-mode=stream --place ${width}x${height}@0x0"
-else
-  die "neither chafa nor kitten is installed"
+viewer_pid=""
+[[ -f "$view_file.pid" ]] && viewer_pid="$(<"$view_file.pid")"
+if [[ -z "$viewer_pid" ]] || ! kill -0 "$viewer_pid" 2>/dev/null; then
+  self="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
+  printf -v command_q '%q --view %q' "$self" "$view_file"
+  herdr pane run "$pane" "clear; $command_q" >/dev/null
 fi
-
-printf -v target_q '%q' "$target"
-herdr pane run "$pane" "clear; $render $target_q" >/dev/null
-echo "preview: $pane ${width}x${height} ($# image(s)${zoom:+, zoom $zoom})"
+echo "preview: $pane ($# image(s), zoom $zoom); the user can zoom, pan and step through images there"

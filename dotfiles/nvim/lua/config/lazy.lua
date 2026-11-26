@@ -45,6 +45,10 @@ require("lazy").setup({
     version = false, -- always use the latest git commit
     -- version = "*", -- try installing the latest stable version for plugins that support semver
   },
+  -- Only the Mac builds Lua rocks (image.nvim's magick, against Nix's ImageMagick).
+  -- Elsewhere hererocks would compile Lua 5.1 and fail without readline headers;
+  -- image.nvim then uses the magick CLI instead.
+  rocks = { enabled = vim.fn.has("mac") == 1 },
   install = { colorscheme = { "catppuccin", "tokyonight", "habamax" } },
   checker = {
     enabled = true, -- check for plugin updates periodically

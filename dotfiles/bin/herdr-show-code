@@ -1,0 +1,58 @@
+#!/usr/bin/env bash
+# Show code to the user in the herdr-nvim sidebar. The first location opens at
+# its line; a range is selected, ready for a <leader>ra review comment. Several
+# locations also fill the quickfix list, so ]q / [q step through them.
+# Usage: herdr-show-code PATH[:LINE[-END]]...
+set -euo pipefail
+
+die() { echo "herdr-show-code: $*" >&2; exit 1; }
+
+[[ "${HERDR_ENV:-}" = 1 ]] || die "not inside Herdr (HERDR_ENV != 1)"
+(( $# )) || die "usage: herdr-show-code PATH[:LINE[-END]]..."
+command -v nvim >/dev/null 2>&1 || die "nvim is required"
+
+plugin_root=$(herdr plugin list --json | python3 -c '
+import json, sys
+plugins = json.load(sys.stdin)["result"]["plugins"]
+print(next(p["plugin_root"] for p in plugins if p["plugin_id"] == "chmarax.herdr-nvim"))') ||
+  die "the herdr-nvim plugin is not installed"
+
+# One "path<TAB>start<TAB>end" line per location, with absolute paths.
+locations=$(python3 -c '
+import os, re, sys
+for arg in sys.argv[1:]:
+    path, start, end = re.fullmatch(r"(.+?)(?::(\d+)(?:-(\d+))?)?", arg).groups()
+    path = os.path.abspath(os.path.expanduser(path))
+    if not os.path.isfile(path):
+        sys.exit(f"herdr-show-code: no such file: {path}")
+    start = start or "1"
+    print(f"{path}\t{start}\t{end or start}")' "$@")
+
+IFS=$'\t' read -r first_path first_start first_end <<<"${locations%%$'\n'*}"
+
+# herdr-nvim opens (or reuses) this tab's sidebar and jumps there. Its
+# "could not focus" complaint is harmless: the sidebar is not an agent pane.
+HERDR_PLUGIN_CLICKED_URL="$first_path:$first_start" "$plugin_root/bin/herdr-nvim" open-link >/dev/null 2>&1 || true
+
+# The sidebar's nvim listens on a per-tab socket (herdr-nvim's socket_dir).
+socket_dir="${HERDR_NVIM_RUNTIME_DIR:-${XDG_RUNTIME_DIR:+$XDG_RUNTIME_DIR/herdr-nvim}}"
+socket="${socket_dir:-${TMPDIR:-/tmp}/herdr-nvim}/${HERDR_TAB_ID//:/_}.sock"
+[[ -S "$socket" ]] || die "no herdr-nvim sidebar socket at $socket"
+
+if (( $# > 1 )); then
+  # setqflist, not :cgetfile: the buffer's errorformat (e.g. shellcheck's) would drop the lines.
+  entries=$(python3 -c '
+import json, sys
+print(json.dumps([
+    {"filename": path, "lnum": int(start), "end_lnum": int(end), "text": f"lines {start}-{end}"}
+    for path, start, end in (line.split("\t") for line in sys.stdin.read().splitlines())
+]))' <<<"$locations")
+  nvim --server "$socket" --remote-expr "setqflist($entries)" >/dev/null
+fi
+
+# zv opens folds there: in a closed fold the cursor would sit on the fold's first line.
+keys="<C-\\><C-N>:call cursor($first_start, 1)<CR>:normal! zvzz<CR>"
+(( first_end > first_start )) && keys+="V${first_end}Gzv"
+nvim --server "$socket" --remote-send "$keys" >/dev/null
+
+echo "showing $first_path:$first_start-$first_end in the nvim sidebar ($# location(s)); the user adds comments with <leader>ra"

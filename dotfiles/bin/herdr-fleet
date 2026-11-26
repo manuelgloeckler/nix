@@ -44,11 +44,13 @@ def main():
         if error:
             print(f"{name}\tunreachable: {error}")
         for agent in agents:
-            harness = agent["agent"] + (f"/{agent['name']}" if agent.get("name") else "")
+            # A pane can be listed before Herdr has detected its harness.
+            harness = agent.get("agent") or "?"
+            harness += f"/{agent['name']}" if agent.get("name") else ""
             folder = re.sub(r"^(/home|/Users)/[^/]+", "~", agent.get("cwd", ""))
             title = agent.get("terminal_title_stripped", "")
             pr = agent.get("tokens", {}).get("pr_badge", "")
-            print("\t".join([name, agent["pane_id"], harness, agent["agent_status"], folder, title, pr]).rstrip())
+            print("\t".join([name, agent["pane_id"], harness, agent.get("agent_status", "?"), folder, title, pr]).rstrip())
     if not machines:
         print("(no saved Herdr machines here; the Mac sees all of them)")
 

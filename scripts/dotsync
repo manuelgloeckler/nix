@@ -57,7 +57,7 @@ if $basic_mode; then
 fi
 
 COPYFILE_DISABLE=1 tar "${tar_args[@]}" -C "$dotfiles_dir" -cf - tmux/tmux.conf nvim bin \
-  opencode/skills opencode/commands ssh/config pi/models.json pi/settings.json \
+  opencode/skills opencode/commands ssh/config pi/models.json pi/settings.json claude/settings.json \
   herdr/config.toml |
   ssh -T -- "$host" '
     set -eu

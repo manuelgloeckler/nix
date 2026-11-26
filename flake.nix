@@ -6,6 +6,9 @@
     # Pin: last nixpkgs revision with opencode 1.19.3 (v2 bumped Oct 19, 2026).
     # Used only by the opencodeV1Overlay below; remove once configs are v2-ready.
     nixpkgs-opencode.url = "github:NixOS/nixpkgs/48571feca7fb156248ed747dab5860467c141768";
+    # Pin: last nixpkgs revision whose Swift builds Herdi (Nov 15 moved to Apple
+    # SDK 27, where SwiftUI's @State needs a macro plugin only Xcode ships).
+    nixpkgs-herdi.url = "github:NixOS/nixpkgs/4fe25e12eb9f4c744966dd3de5a05246cf098601";
     nix-darwin.url = "github:LnL7/nix-darwin/master";
     nix-darwin.inputs.nixpkgs.follows = "nixpkgs";
 
@@ -30,13 +33,14 @@
 
   };
 
-  outputs = inputs@{ self, nix-darwin, nixpkgs, nixpkgs-opencode, mac-app-util, home-manager, nix-homebrew,
+  outputs = inputs@{ self, nix-darwin, nixpkgs, nixpkgs-opencode, nixpkgs-herdi, mac-app-util, home-manager, nix-homebrew,
                      homebrew-core, homebrew-cask, homebrew-bundle, homebrew-services,
                      felixkratz-formulae, ... }:
   let
     # Keep opencode on 1.x (config/skills/commands not yet v2-ready).
     opencodeV1Overlay = final: prev: {
       opencode = nixpkgs-opencode.legacyPackages.${prev.stdenv.hostPlatform.system}.opencode;
+      herdi = nixpkgs-herdi.legacyPackages.${prev.stdenv.hostPlatform.system}.callPackage ./pkgs/herdi.nix { };
     };
 
     configuration = { pkgs, lib, ... }: {
@@ -67,7 +71,7 @@
         imagemagick.dev   # ships MagickWand.pc — needed for the magick LuaRock that image.nvim builds against
         pkg-config
         obsidian 
-        (callPackage ./pkgs/herdi.nix { })  # herdr-remote menu-bar app
+        herdi  # herdr-remote menu-bar app
         vscode 
         wget 
         fastfetch
@@ -182,7 +186,7 @@
 
       # Herdi watches local Herdr agents plus the servers set in herdiRemotes.
       launchd.user.agents.herdi.serviceConfig = {
-        ProgramArguments = [ "${pkgs.callPackage ./pkgs/herdi.nix { }}/Applications/Herdi.app/Contents/MacOS/Herdi" ];
+        ProgramArguments = [ "${pkgs.herdi}/Applications/Herdi.app/Contents/MacOS/Herdi" ];
         RunAtLoad = true;
       };
 
@@ -310,6 +314,7 @@
       home.file.".local/bin/herdr-image-pane" = { source = ./dotfiles/bin/herdr-image-pane; executable = true; };
       home.file.".local/bin/sbi-skills" = { source = ./dotfiles/bin/sbi-skills; executable = true; };
       home.file.".local/bin/herdr-fleet" = { source = ./dotfiles/bin/herdr-fleet; executable = true; };
+      home.file.".local/bin/herdr-show-code" = { source = ./dotfiles/bin/herdr-show-code; executable = true; };
       home.file.".local/bin/google-workspace-mcp" = { source = ./dotfiles/bin/google-workspace-mcp; executable = true; };
       home.file.".local/bin/tmux-maybe-preview" = { source = ./scripts/tmux-maybe-preview; executable = true; };
       home.file.".local/bin/dotsync" = {
@@ -370,6 +375,8 @@
 
         if ${pkgs.jq}/bin/jq --slurpfile settings ${./dotfiles/claude/settings.json} '
           .enableAllProjectMcpServers = $settings[0].enableAllProjectMcpServers |
+          .autoCompactEnabled = $settings[0].autoCompactEnabled |
+          .askUserQuestionTimeout = $settings[0].askUserQuestionTimeout |
           .permissions = (.permissions // {}) |
           .permissions.defaultMode = $settings[0].permissions.defaultMode |
           .permissions.additionalDirectories = (((.permissions.additionalDirectories // []) + ($settings[0].permissions.additionalDirectories // [])) | unique) |
@@ -563,6 +570,7 @@
               home.file.".local/bin/herdr-image-pane" = { source = ./dotfiles/bin/herdr-image-pane; executable = true; };
               home.file.".local/bin/sbi-skills" = { source = ./dotfiles/bin/sbi-skills; executable = true; };
               home.file.".local/bin/herdr-fleet" = { source = ./dotfiles/bin/herdr-fleet; executable = true; };
+              home.file.".local/bin/herdr-show-code" = { source = ./dotfiles/bin/herdr-show-code; executable = true; };
               home.file.".local/bin/google-workspace-mcp" = { source = ./dotfiles/bin/google-workspace-mcp; executable = true; };
               home.file.".local/bin/tmux-maybe-preview" = { source = ./scripts/tmux-maybe-preview; executable = true; };
               home.file.".local/bin/dotsync" = {
@@ -635,6 +643,8 @@
 
                 if ${pkgs.jq}/bin/jq --slurpfile settings ${./dotfiles/claude/settings.json} '
                   .enableAllProjectMcpServers = $settings[0].enableAllProjectMcpServers |
+                  .autoCompactEnabled = $settings[0].autoCompactEnabled |
+                  .askUserQuestionTimeout = $settings[0].askUserQuestionTimeout |
                   .permissions = (.permissions // {}) |
                   .permissions.defaultMode = $settings[0].permissions.defaultMode |
                   .permissions.additionalDirectories = (((.permissions.additionalDirectories // []) + ($settings[0].permissions.additionalDirectories // [])) | unique) |

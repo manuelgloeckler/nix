@@ -80,6 +80,10 @@ fi
 ln -sfn "$managed/bin/herdr-fleet" "$HOME/.local/bin/herdr-fleet"
 chmod +x "$managed/bin/herdr-fleet" 2>/dev/null || true
 
+# herdr-show-code: agents open code in the herdr-nvim sidebar for review comments.
+ln -sfn "$managed/bin/herdr-show-code" "$HOME/.local/bin/herdr-show-code"
+chmod +x "$managed/bin/herdr-show-code" 2>/dev/null || true
+
 # Google Docs/Slides/Drive MCP for Claude, OpenCode and pi, once this host has
 # its private OAuth client file (see dotfiles/bin/google-workspace-mcp).
 ln -sfn "$managed/bin/google-workspace-mcp" "$HOME/.local/bin/google-workspace-mcp"
@@ -105,6 +109,20 @@ PY
       echo "dotsync: could not add the google-workspace MCP to Claude Code" >&2
   fi
 fi
+
+# Claude Code behaviour shared by every host (no auto-compaction, questions
+# continue after 10 minutes). Only these keys: permissions stay per host.
+python3 - "$managed/claude/settings.json" <<'PY'
+import json, os, sys
+managed = json.load(open(sys.argv[1]))
+path = os.path.expanduser("~/.claude/settings.json")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+config = json.load(open(path)) if os.path.isfile(path) else {}
+wanted = {key: managed[key] for key in ("autoCompactEnabled", "askUserQuestionTimeout")}
+if any(config.get(key) != value for key, value in wanted.items()):
+    config.update(wanted)
+    json.dump(config, open(path, "w"), indent=2)
+PY
 
 # sbi team skills, copied into each sbi checkout; the script clones the
 # private repo with this host's gh login and skips quietly without one.
@@ -230,13 +248,19 @@ if [ -x "$herdr_bin" ]; then
   bind_herdr_action prefix+alt+g herdr-github.open "GitHub: pull requests"
   bind_herdr_action prefix+alt+p herdr-github.pr "GitHub: this agent's pull request"
 
-  # herdr-recap: per-agent recap popup (recaps run via this host's claude).
-  install_herdr_plugin herdr-recap mrolafsson/herdr-recap v0.12.11
-  bind_herdr_action prefix+alt+r herdr-recap.open "Recap: your agents"
-
-  # herdr-reviewr: diff review pane with line comments back to the agent.
-  install_herdr_plugin persiyanov.reviewr persiyanov/herdr-reviewr v0.52.1
-  bind_herdr_action prefix+alt+d persiyanov.reviewr.toggle "reviewr: diff review pane"
+  # Retired plugins (recap, reviewr): remove them and their keys where an
+  # earlier sync installed them.
+  for retired in herdr-recap persiyanov.reviewr; do
+    if "$herdr_bin" plugin list 2>/dev/null | grep -q "^- $retired "; then
+      "$herdr_bin" plugin uninstall "$retired" >/dev/null 2>&1 || true
+      config_changed=true
+    fi
+  done
+  rm -f "$HOME/.local/bin/herdr-reviewr"
+  if [ -f "$herdr_config" ] && grep -qE 'command = "(herdr-recap|persiyanov\.reviewr)\.' "$herdr_config"; then
+    "$managed/bin/herdr-drop-keys" "$herdr_config" herdr-recap. persiyanov.reviewr.
+    config_changed=true
+  fi
 
   if $config_changed; then
     "$herdr_bin" server reload-config >/dev/null 2>&1 || true

@@ -112,22 +112,6 @@ type = "plugin_action"
 command = "herdr-github.pr"
 description = "GitHub: this agent's pull request"
 
-# herdr-recap: per-agent "where it got to" popup. Claude recaps run 3 min after
-# an agent finishes unseen (a forked, unsaved session; costs a short request).
-[[keys.command]]
-key = "prefix+alt+r"
-type = "plugin_action"
-command = "herdr-recap.open"
-description = "Recap: your agents"
-
-# herdr-reviewr: review the agent's diff in a split and send line comments back.
-# It also opens on its own for new worktree workspaces (auto_open in its config).
-[[keys.command]]
-key = "prefix+alt+d"
-type = "plugin_action"
-command = "persiyanov.reviewr.toggle"
-description = "reviewr: diff review pane"
-
 # tmux: set -g mouse on / set-clipboard on (Herdr defaults, pinned explicitly)
 [ui]
 
